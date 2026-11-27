@@ -357,6 +357,7 @@ class NotchWindowController: NSObject, NSApplicationDelegate {
         if panel.frame != geom.expandedRect {
             panel.setFrame(geom.expandedRect, display: true)
         }
+        panel.orderFrontRegardless()
 
         collapseWorkItem?.cancel()
         collapseWorkItem = nil

@@ -54,6 +54,7 @@ struct AttendanceData: Codable {
     var required_hours: Double?  // 8.0
     var last_synced: String?     // "05:56 PM"
     var domain: String?          // company domain
+    var test_trigger: String?    // "1h", "15m", "8h", "completed"
 }
 
 class AttendanceManager: ObservableObject {
@@ -106,8 +107,8 @@ class AttendanceManager: ObservableObject {
             self?.tick()
         }
         
-        // Watch for file updates every 3 seconds
-        fileWatcherTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+        // Watch for file updates every 1 second for instant reaction
+        fileWatcherTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             self?.checkForFileUpdates()
         }
     }
@@ -134,6 +135,37 @@ class AttendanceManager: ObservableObject {
         
         self.data = decoded
         self.tick()
+        
+        // Handle instant test trigger if requested
+        if let trigger = decoded.test_trigger, !trigger.isEmpty {
+            handleTestTrigger(trigger)
+        }
+    }
+    
+    private func handleTestTrigger(_ trigger: String) {
+        let milestone: ReminderMilestone
+        switch trigger.lowercased() {
+        case "1h", "1_hour", "onehour":
+            milestone = .oneHour
+        case "15m", "15_minutes", "fifteenmin":
+            milestone = .fifteenMinutes
+        default:
+            milestone = .completed
+        }
+        
+        // Immediately trigger Dynamic Island pop-up with sound
+        triggerMilestone(milestone)
+        
+        // Clear test_trigger in background so it doesn't fire repeatedly
+        DispatchQueue.global(qos: .background).async {
+            let path = self.statusFilePath
+            guard let fileData = try? Data(contentsOf: URL(fileURLWithPath: path)),
+                  var dict = (try? JSONSerialization.jsonObject(with: fileData)) as? [String: Any] else { return }
+            dict.removeValue(forKey: "test_trigger")
+            if let updated = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys]) {
+                try? updated.write(to: URL(fileURLWithPath: path))
+            }
+        }
     }
 
     func tick() {
@@ -229,11 +261,49 @@ class AttendanceManager: ObservableObject {
     }
 
     private func parseFlexibleDate(_ str: String) -> Date? {
+        // 1. Try ISO8601 with fractional seconds (e.g. .123456)
+        let isoFractional = ISO8601DateFormatter()
+        isoFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = isoFractional.date(from: str) { return d }
+
+        // 2. Try ISO8601 standard
+        let isoStandard = ISO8601DateFormatter()
+        isoStandard.formatOptions = [.withInternetDateTime]
+        if let d = isoStandard.date(from: str) { return d }
+
+        // 3. Try standard DateFormatter patterns
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX")
-        for fmt in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd"] {
+        let formats = [
+            "yyyy-MM-dd'T'HH:mm:ss.SSSSSSZZZZZ",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSSSS",
+            "yyyy-MM-dd'T'HH:mm:ss.SSS",
+            "yyyy-MM-dd'T'HH:mm:ssZZZZZ",
+            "yyyy-MM-dd'T'HH:mm:ss",
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd"
+        ]
+        for fmt in formats {
             df.dateFormat = fmt
             if let d = df.date(from: str) { return d }
+        }
+
+        // 4. Reliable fallback: if first_in has a 12-hour or 24-hour time string ("10:25 AM")
+        if let firstInStr = data.first_in {
+            for timeFmt in ["h:mm a", "hh:mm a", "H:mm", "HH:mm"] {
+                df.dateFormat = timeFmt
+                if let t = df.date(from: firstInStr) {
+                    let cal = Calendar.current
+                    let tComp = cal.dateComponents([.hour, .minute, .second], from: t)
+                    var todayComp = cal.dateComponents([.year, .month, .day], from: Date())
+                    todayComp.hour = tComp.hour
+                    todayComp.minute = tComp.minute
+                    todayComp.second = tComp.second
+                    if let fullDate = cal.date(from: todayComp) {
+                        return fullDate
+                    }
+                }
+            }
         }
         return nil
     }

@@ -383,38 +383,47 @@ def main():
     args = parser.parse_args()
 
     if args.test_reminder:
-        now = datetime.now()
-        req_hours = args.hours
-        if args.test_reminder == "1h":
-            # 59m 30s remaining (just inside the 1-hour threshold)
-            first_dt = now - timedelta(hours=req_hours - 1, seconds=30)
-            label = "1 Hour Remaining"
-        elif args.test_reminder == "15m":
-            # 14m 30s remaining (just inside the 15-minute threshold)
-            first_dt = now - timedelta(hours=req_hours, minutes=-14, seconds=30)
-            label = "15 Minutes Left"
-        else:
-            # Reached/surpassed 8 hours
-            first_dt = now - timedelta(hours=req_hours, seconds=15)
-            label = "8 Hours Completed 🎉"
+        # Load existing status so user's real attendance is completely preserved!
+        current_status = {}
+        if os.path.exists(STATUS_PATH):
+            try:
+                with open(STATUS_PATH, "r") as f:
+                    current_status = json.load(f)
+            except Exception:
+                pass
 
-        target_dt = first_dt + timedelta(hours=req_hours)
-        payload = {
-            "status": "COMPLETED" if "Completed" in label else "TRACKING",
-            "date": now.strftime("%Y-%m-%d"),
-            "first_in": first_dt.strftime("%I:%M %p").lstrip("0"),
-            "first_in_iso": first_dt.isoformat(),
-            "target_out": target_dt.strftime("%I:%M %p").lstrip("0"),
-            "target_out_iso": target_dt.isoformat(),
-            "required_hours": req_hours,
-            "last_synced": now.strftime("%I:%M %p"),
-            "domain": "test"
+        now = datetime.now()
+        # If no status exists yet, provide demo times
+        if not current_status.get("first_in"):
+            first_dt = now.replace(hour=9, minute=30, second=0, microsecond=0)
+            target_dt = first_dt + timedelta(hours=args.hours)
+            current_status = {
+                "status": "TRACKING",
+                "date": now.strftime("%Y-%m-%d"),
+                "first_in": "9:30 AM",
+                "first_in_iso": first_dt.strftime("%Y-%m-%dT%H:%M:%S"),
+                "target_out": "5:30 PM",
+                "target_out_iso": target_dt.strftime("%Y-%m-%dT%H:%M:%S"),
+                "required_hours": args.hours,
+                "domain": "demo"
+            }
+
+        labels = {
+            "1h": "1 Hour Remaining",
+            "15m": "15 Minutes Left",
+            "8h": "8 Hours Completed 🎉",
+            "completed": "8 Hours Completed 🎉"
         }
-        save_status(payload)
+        label = labels.get(args.test_reminder, args.test_reminder)
+
+        # Attach test_trigger without touching their real first_in or target_out!
+        current_status["test_trigger"] = args.test_reminder
+        save_status(current_status)
+
         print(f"[✓] Test reminder triggered: {label}")
-        print(f"    First In:   {payload['first_in']}")
-        print(f"    Target Out: {payload['target_out']}")
-        print("    -> Dynamic Island will animate open from notch and play notification chime!")
+        print(f"    First In:   {current_status.get('first_in', '--:--')}")
+        print(f"    Target Out: {current_status.get('target_out', '--:--')}")
+        print("    -> Dynamic Island is popping open from notch with notification chime!")
         return
 
     if args.manual_in:
