@@ -217,6 +217,7 @@ enum AnimationStyle: String, CaseIterable, Identifiable {
 class IslandState: ObservableObject {
     @Published var isExpanded: Bool = false
     @Published var isPinned: Bool = false
+    @Published var activeReminder: ReminderMilestone? = nil
     @Published var selectedStyle: AnimationStyle {
         didSet {
             UserDefaults.standard.set(selectedStyle.rawValue, forKey: "notch_animation_style")
@@ -555,6 +556,11 @@ struct NotchView: View {
             }
             .zIndex(100)
             
+            // Active Reminder Notification Banner
+            if let reminder = islandState.activeReminder {
+                reminderBanner(for: reminder)
+            }
+            
             // Inline Animation Style Selector
             if showStylePicker {
                 HStack(spacing: 4) {
@@ -731,5 +737,62 @@ struct NotchView: View {
         } else {
             return "PENDING"
         }
+    }
+    
+    // MARK: - Reminder Notification Helpers
+    private func reminderColor(for reminder: ReminderMilestone) -> Color {
+        switch reminder {
+        case .oneHour: return Color.cyan
+        case .fifteenMinutes: return Color.orange
+        case .completed: return Color.green
+        }
+    }
+    
+    private func reminderBanner(for reminder: ReminderMilestone) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: reminder.icon)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(reminderColor(for: reminder))
+                .shadow(color: reminderColor(for: reminder).opacity(0.6), radius: 3)
+            
+            VStack(alignment: .leading, spacing: 1) {
+                Text(reminder.title)
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                
+                Text(reminder.subtitle)
+                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                    .foregroundColor(.white.opacity(0.85))
+            }
+            
+            Spacer()
+            
+            Button(action: {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    islandState.activeReminder = nil
+                }
+            }) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .heavy))
+                    .foregroundColor(.white.opacity(0.7))
+                    .padding(4)
+                    .background(Circle().fill(Color.white.opacity(0.12)))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(reminderColor(for: reminder).opacity(0.18))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(reminderColor(for: reminder).opacity(0.55), lineWidth: 0.8)
+                )
+        )
+        .transition(.asymmetric(
+            insertion: .scale(scale: 0.95).combined(with: .opacity),
+            removal: .scale(scale: 0.95).combined(with: .opacity)
+        ))
     }
 }

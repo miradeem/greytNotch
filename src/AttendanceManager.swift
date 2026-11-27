@@ -2,6 +2,48 @@ import Foundation
 import Combine
 import UserNotifications
 
+// MARK: - Reminder Milestone Notification Enum
+
+enum ReminderMilestone: String, Identifiable, Codable {
+    case oneHour = "1_hour"
+    case fifteenMinutes = "15_minutes"
+    case completed = "completed"
+    
+    var id: String { rawValue }
+    
+    var title: String {
+        switch self {
+        case .oneHour: return "1 Hour Remaining"
+        case .fifteenMinutes: return "15 Minutes Left"
+        case .completed: return "8 Hours Completed 🎉"
+        }
+    }
+    
+    var subtitle: String {
+        switch self {
+        case .oneHour: return "Almost there! 1 hour until target checkout."
+        case .fifteenMinutes: return "Final stretch! Just 15 minutes remaining."
+        case .completed: return "Goal reached! Safe to swipe out for the day."
+        }
+    }
+    
+    var icon: String {
+        switch self {
+        case .oneHour: return "hourglass.bottomhalf.filled"
+        case .fifteenMinutes: return "timer"
+        case .completed: return "checkmark.seal.fill"
+        }
+    }
+    
+    var soundName: String {
+        switch self {
+        case .oneHour: return "Ping"
+        case .fifteenMinutes: return "Ping"
+        case .completed: return "Hero"
+        }
+    }
+}
+
 struct AttendanceData: Codable {
     var status: String?          // "TRACKING", "WAITING_FOR_SWIPE", "COMPLETED"
     var date: String?            // "2026-11-06"
@@ -23,11 +65,18 @@ class AttendanceManager: ObservableObject {
     @Published var isSyncing: Bool = false
     @Published var statusMessage: String = "Waiting for swipe..."
     
+    var onMilestoneTriggered: ((ReminderMilestone) -> Void)?
+    
     private var timer: Timer?
     private var fileWatcherTimer: Timer?
     private var lastFileModDate: Date?
+    
+    private var notified1Hour = false
     private var notified15Min = false
     private var notifiedCompletion = false
+    private var isFirstTick = true
+    private var lastTrackedDate: String?
+    private var lastTrackedFirstIn: String?
 
     var statusFilePath: String {
         return ("~/.greythr_status.json" as NSString).expandingTildeInPath
@@ -102,6 +151,17 @@ class AttendanceManager: ObservableObject {
             return
         }
 
+        // Reset notification flags whenever the swipe date or first-in time changes
+        let currentDateKey = "\(data.date ?? "")_\(data.first_in ?? "")"
+        let previousKey = "\(lastTrackedDate ?? "")_\(lastTrackedFirstIn ?? "")"
+        if currentDateKey != previousKey {
+            lastTrackedDate = data.date
+            lastTrackedFirstIn = data.first_in
+            notified1Hour = false
+            notified15Min = false
+            notifiedCompletion = false
+        }
+
         let reqHours = data.required_hours ?? 8.0
         let totalRequired = reqHours * 3600.0
         let now = Date()
@@ -113,18 +173,44 @@ class AttendanceManager: ObservableObject {
         self.progress = min(1.0, elapsed / totalRequired)
         self.isCompleted = remaining <= 0
         
+        // Prevent stale notifications on startup if app is opened long after completion
+        if isFirstTick {
+            isFirstTick = false
+            if isCompleted {
+                notifiedCompletion = true
+                notified15Min = true
+                notified1Hour = true
+            }
+        }
+        
         if isCompleted {
             statusMessage = "8 Hours Complete 🎉"
             if !notifiedCompletion {
                 notifiedCompletion = true
-                sendNotification(title: "🎉 8 Hours Completed!", body: "You've met today's attendance requirement. Safe to swipe out!")
+                notified15Min = true
+                notified1Hour = true
+                triggerMilestone(.completed)
             }
         } else {
             statusMessage = "\(formatHoursMinutes(remaining)) left"
             if remaining <= 900 && remaining > 0 && !notified15Min {
                 notified15Min = true
-                sendNotification(title: "⏱ 15 Minutes Remaining", body: "Almost done! 15 minutes left until you hit 8 hours.")
+                notified1Hour = true
+                triggerMilestone(.fifteenMinutes)
+            } else if remaining <= 3600 && remaining > 900 && !notified1Hour {
+                notified1Hour = true
+                triggerMilestone(.oneHour)
             }
+        }
+    }
+
+    private func triggerMilestone(_ milestone: ReminderMilestone) {
+        // 1. Deliver standard macOS user notification (for Notification Center)
+        sendNotification(title: milestone.title, body: milestone.subtitle)
+        
+        // 2. Dispatch Dynamic Island animation pop-up & sound to window controller
+        DispatchQueue.main.async {
+            self.onMilestoneTriggered?(milestone)
         }
     }
 

@@ -82,6 +82,13 @@ Want to test the Dynamic Island animations and countdown timer without connectin
 
 The island will immediately update with `09:30 AM` as your first swipe and calculate `05:30 PM` as your 8-hour target.
 
+3. **Test Milestone Pop-ups Instantly:**
+   ```bash
+   ./greyt_sync.py --test-reminder 1h    # Test 1-hour remaining pop-up & sound
+   ./greyt_sync.py --test-reminder 15m   # Test 15-minute remaining pop-up & sound
+   ./greyt_sync.py --test-reminder 8h    # Test 8-hour completion pop-up & fanfare
+   ```
+
 ---
 
 ## 🛑 Stopping the App
@@ -111,9 +118,13 @@ To stop both the Dynamic Island widget and the background polling daemon:
   - Modern greytHR UAS authentication using OpenSSL RSA-OAEP SHA-256 password encryption and OAuth2 PKCE.
   - Polls `/v3/api/attendance/swipes` in the morning until the turnstile registers your first swipe, then automatically sleeps in low-frequency mode to preserve battery and network bandwidth.
 
-- **Native System Alerts:**
-  - ⏱ Reminder notification at **15 minutes remaining**.
-  - 🎉 Completion alert when your **8 hours are reached**.
+- **Dynamic Island Milestone Pop-ups & System Alerts:**
+  - Automatically springs open from the notch with a native macOS notification chime (`Ping` / `Hero`) to gently remind you:
+    - ⏳ **1 Hour Remaining:** Gentle heads-up banner with remaining time.
+    - ⏱ **15 Minutes Left:** Approaching completion reminder.
+    - 🎉 **8 Hours Completed:** Celebratory checkout banner confirming your target hours are fulfilled.
+  - Floats open for 8 seconds, then smoothly glides back up into the notch (or remains open if actively hovered or pinned).
+  - Also logs alerts to macOS Notification Center.
 
 ---
 

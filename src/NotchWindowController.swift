@@ -198,10 +198,20 @@ class NotchWindowController: NSObject, NSApplicationDelegate {
     let islandState = IslandState()
 
     private var collapseWorkItem: DispatchWorkItem?
+    private var autoDismissWorkItem: DispatchWorkItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupPanel()
         setupScreenChangeObserver()
+        setupMilestoneObserver()
+    }
+
+    private func setupMilestoneObserver() {
+        manager.onMilestoneTriggered = { [weak self] milestone in
+            DispatchQueue.main.async {
+                self?.handleMilestone(milestone)
+            }
+        }
     }
 
     private func setupPanel() {
@@ -266,6 +276,8 @@ class NotchWindowController: NSObject, NSApplicationDelegate {
     func handleMouseEnterNotch() {
         collapseWorkItem?.cancel()
         collapseWorkItem = nil
+        autoDismissWorkItem?.cancel()
+        autoDismissWorkItem = nil
 
         let mouseScreen = NSEvent.mouseLocation
         // Double check: MUST be physically in the blacked out notch!
@@ -286,6 +298,8 @@ class NotchWindowController: NSObject, NSApplicationDelegate {
     func handleMouseInsideCard() {
         collapseWorkItem?.cancel()
         collapseWorkItem = nil
+        autoDismissWorkItem?.cancel()
+        autoDismissWorkItem = nil
 
         if !islandState.isExpanded {
             let geom = NotchGeometry.get()
@@ -301,6 +315,8 @@ class NotchWindowController: NSObject, NSApplicationDelegate {
     func handleMouseLeaveCard() {
         guard !islandState.isPinned else { return }
         collapseWorkItem?.cancel()
+        autoDismissWorkItem?.cancel()
+        autoDismissWorkItem = nil
 
         // 50ms exit debounce: ensure it was a deliberate move away
         let collapseItem = DispatchWorkItem { [weak self] in
@@ -315,11 +331,65 @@ class NotchWindowController: NSObject, NSApplicationDelegate {
                 // Frame is resized ONLY after the card has completely vanished!
                 // Zero stutter to the right, zero jump!
                 self.panel.setFrame(geom.collapsedRect, display: true)
+                self.islandState.activeReminder = nil
             }
         }
 
         self.collapseWorkItem = collapseItem
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: collapseItem)
+    }
+
+    func handleMilestone(_ milestone: ReminderMilestone) {
+        // 1. Play native macOS alert sound
+        if let sound = NSSound(named: milestone.soundName) {
+            sound.play()
+        } else {
+            NSSound.beep()
+        }
+
+        // 2. Set active reminder banner in island
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.76)) {
+            self.islandState.activeReminder = milestone
+        }
+
+        // 3. Ensure panel frame is expanded and animate open
+        let geom = NotchGeometry.get()
+        if panel.frame != geom.expandedRect {
+            panel.setFrame(geom.expandedRect, display: true)
+        }
+
+        collapseWorkItem?.cancel()
+        collapseWorkItem = nil
+        autoDismissWorkItem?.cancel()
+        autoDismissWorkItem = nil
+
+        if !islandState.isExpanded {
+            withAnimation(islandState.selectedStyle.inAnimation) {
+                self.islandState.isExpanded = true
+            }
+        }
+
+        // 4. Gentle auto-dismiss after 8 seconds (unless user is hovering over card or pinned)
+        let dismissItem = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            guard !self.islandState.isPinned else { return }
+
+            let mouseScreen = NSEvent.mouseLocation
+            // If user moved cursor inside the card to inspect details, do NOT collapse
+            guard !NotchGeometry.isMouseInExpandedCard(mouseScreen) else { return }
+
+            withAnimation(self.islandState.selectedStyle.outAnimation) {
+                self.islandState.isExpanded = false
+            } completion: {
+                guard !self.islandState.isExpanded, !self.islandState.isPinned else { return }
+                let geom = NotchGeometry.get()
+                self.panel.setFrame(geom.collapsedRect, display: true)
+                self.islandState.activeReminder = nil
+            }
+        }
+
+        self.autoDismissWorkItem = dismissItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8.0, execute: dismissItem)
     }
 
     func quitApp() {
