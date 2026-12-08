@@ -51,6 +51,9 @@ struct AttendanceData: Codable {
     var first_in_iso: String?    // "2026-11-06T09:30:00"
     var target_out: String?      // "5:30 PM"
     var target_out_iso: String?  // "2026-11-06T17:30:00"
+    var last_out: String?        // "6:45 PM"
+    var last_out_iso: String?    // "2026-11-06T18:45:00"
+    var is_punched_out: Bool?    // true if punched out past 8h
     var required_hours: Double?  // 8.0
     var last_synced: String?     // "05:56 PM"
     var domain: String?          // company domain
@@ -63,6 +66,8 @@ class AttendanceManager: ObservableObject {
     @Published var remainingSeconds: Double = 0
     @Published var progress: Double = 0
     @Published var isCompleted: Bool = false
+    @Published var isPunchedOut: Bool = false
+    @Published var lastOutTime: String? = nil
     @Published var isSyncing: Bool = false
     @Published var statusMessage: String = "Waiting for swipe..."
     
@@ -169,8 +174,23 @@ class AttendanceManager: ObservableObject {
     }
 
     func tick() {
+        // 1. Midnight clean reset: If data belongs to a previous day, auto-reset
+        let dfToday = DateFormatter()
+        dfToday.dateFormat = "yyyy-MM-dd"
+        let currentDateString = dfToday.string(from: Date())
+        if let dataDate = data.date, dataDate != currentDateString {
+            statusMessage = "Waiting for door turnstile..."
+            elapsedSeconds = 0
+            remainingSeconds = 0
+            progress = 0
+            isCompleted = false
+            isPunchedOut = false
+            lastOutTime = nil
+            return
+        }
+
         guard let iso = data.first_in_iso,
-              let firstDate = ISO8601DateFormatter().date(from: iso) ?? parseFlexibleDate(iso) else {
+              let firstDate = parseFlexibleDate(iso) else {
             if data.status == "WAITING_FOR_SWIPE" {
                 statusMessage = "Waiting for door turnstile..."
             } else {
@@ -180,6 +200,8 @@ class AttendanceManager: ObservableObject {
             remainingSeconds = 0
             progress = 0
             isCompleted = false
+            isPunchedOut = false
+            lastOutTime = nil
             return
         }
 
@@ -196,7 +218,52 @@ class AttendanceManager: ObservableObject {
 
         let reqHours = data.required_hours ?? 8.0
         let totalRequired = reqHours * 3600.0
+        let targetDate = firstDate.addingTimeInterval(totalRequired)
         let now = Date()
+
+        // 2. Turnstile Punch-Out check:
+        // ONLY stop the elapsed timer if last out has crossed over the 8-hour target mark!
+        var hasPunchedOutPast8H = false
+        var punchOutDate: Date? = nil
+        
+        if let lastOutIso = data.last_out_iso, let outDate = parseFlexibleDate(lastOutIso) {
+            if outDate >= targetDate {
+                hasPunchedOutPast8H = true
+                punchOutDate = outDate
+            }
+        } else if data.is_punched_out == true {
+            hasPunchedOutPast8H = true
+        }
+
+        self.isPunchedOut = hasPunchedOutPast8H
+        self.lastOutTime = data.last_out
+
+        if hasPunchedOutPast8H {
+            // FROZEN AT PUNCH-OUT TIME:
+            // Workday is complete and turnstile exit occurred past 8 hours!
+            let finalElapsed = punchOutDate != nil ? max(totalRequired, punchOutDate!.timeIntervalSince(firstDate)) : max(totalRequired, elapsedSeconds)
+            self.elapsedSeconds = finalElapsed
+            self.remainingSeconds = 0
+            self.progress = 1.0
+            self.isCompleted = true
+            
+            let workedTimeFormatted = formatElapsed()
+            if let lo = data.last_out {
+                statusMessage = "Punched out at \(lo) (\(workedTimeFormatted))"
+            } else {
+                statusMessage = "Checked out (\(workedTimeFormatted))"
+            }
+            
+            if !notifiedCompletion {
+                notifiedCompletion = true
+                notified15Min = true
+                notified1Hour = true
+            }
+            return
+        }
+
+        // 3. ACTIVE LIVE COUNTDOWN:
+        // Either user is before 8h, or user has reached 8h but NOT punched out yet!
         let elapsed = max(0, now.timeIntervalSince(firstDate))
         let remaining = max(0, totalRequired - elapsed)
         
@@ -216,6 +283,7 @@ class AttendanceManager: ObservableObject {
         }
         
         if isCompleted {
+            // Crossed 8 hours, but user has not punched out at the door turnstile yet!
             statusMessage = "8 Hours Complete 🎉"
             if !notifiedCompletion {
                 notifiedCompletion = true

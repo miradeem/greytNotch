@@ -300,10 +300,12 @@ def parse_swipes_and_calculate(swipes, target_hours=8.0):
     # Sort ascending: earliest swipe of the day is index 0
     local_times.sort()
     first_dt = local_times[0]
+    last_out_dt = local_times[-1] if len(local_times) > 1 else None
     target_dt = first_dt + timedelta(hours=target_hours)
 
     return {
         "first_dt": first_dt,
+        "last_out_dt": last_out_dt,
         "target_dt": target_dt,
         "total_swipes": len(local_times),
         "emp_name": emp_name,
@@ -331,6 +333,9 @@ def sync_attendance(domain, username, password, target_hours=8.0):
             "date": today_str,
             "first_in": None,
             "target_out": None,
+            "last_out": None,
+            "last_out_iso": None,
+            "is_punched_out": False,
             "required_hours": target_hours,
             "last_synced": now.strftime("%I:%M %p"),
             "domain": domain
@@ -340,17 +345,26 @@ def sync_attendance(domain, username, password, target_hours=8.0):
 
     first_dt = parsed["first_dt"]
     target_dt = parsed["target_dt"]
+    last_out_dt = parsed.get("last_out_dt")
 
     first_in_fmt = first_dt.strftime("%I:%M %p").lstrip("0")
     target_out_fmt = target_dt.strftime("%I:%M %p").lstrip("0")
+    last_out_fmt = last_out_dt.strftime("%I:%M %p").lstrip("0") if last_out_dt else None
+    last_out_iso = last_out_dt.strftime("%Y-%m-%dT%H:%M:%S") if last_out_dt else None
+
+    # Check if the user has swiped out AFTER crossing the 8-hour mark
+    has_punched_out_past_8h = bool(last_out_dt and last_out_dt >= target_dt)
 
     payload = {
-        "status": "TRACKING",
+        "status": "COMPLETED" if has_punched_out_past_8h else "TRACKING",
         "date": today_str,
         "first_in": first_in_fmt,
-        "first_in_iso": first_dt.isoformat(),
+        "first_in_iso": first_dt.strftime("%Y-%m-%dT%H:%M:%S"),
         "target_out": target_out_fmt,
-        "target_out_iso": target_dt.isoformat(),
+        "target_out_iso": target_dt.strftime("%Y-%m-%dT%H:%M:%S"),
+        "last_out": last_out_fmt,
+        "last_out_iso": last_out_iso,
+        "is_punched_out": has_punched_out_past_8h,
         "required_hours": target_hours,
         "last_synced": now.strftime("%I:%M %p"),
         "employee_name": parsed.get("emp_name"),
@@ -365,6 +379,13 @@ def sync_attendance(domain, username, password, target_hours=8.0):
         print(f"    Employee:     {parsed['emp_name']} ({parsed.get('emp_no')})")
     print(f"    First Swipe:  {first_in_fmt}")
     print(f"    Target Exit:  {target_out_fmt} ({target_hours} Hours)")
+    if last_out_fmt:
+        print(f"    Latest Swipe: {last_out_fmt}")
+    if has_punched_out_past_8h:
+        worked_mins = int((last_out_dt - first_dt).total_seconds() / 60)
+        hrs = worked_mins // 60
+        mins = worked_mins % 60
+        print(f"    Status:       CHECKED OUT at {last_out_fmt} (Total: {hrs}h {mins}m)")
     print(f"    Total Swipes: {parsed['total_swipes']} recorded today")
     return True, f"First In: {first_in_fmt}"
 

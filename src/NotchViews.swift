@@ -659,14 +659,14 @@ struct NotchView: View {
                     }
                     .frame(maxWidth: .infinity)
                     
-                    // Target Out
+                    // Target Out or Punched Out
                     VStack(alignment: .trailing, spacing: 2) {
-                        Text("TARGET OUT (8H)")
+                        Text(manager.isPunchedOut ? "PUNCHED OUT" : "TARGET OUT (8H)")
                             .font(.system(size: 9, weight: .bold, design: .rounded))
-                            .foregroundColor(.gray)
-                        Text(manager.data.target_out ?? "--:--")
+                            .foregroundColor(manager.isPunchedOut ? .green : .gray)
+                        Text((manager.isPunchedOut ? manager.data.last_out : manager.data.target_out) ?? "--:--")
                             .font(.system(size: 15, weight: .bold, design: .monospaced))
-                            .foregroundColor(.white)
+                            .foregroundColor(manager.isPunchedOut ? .green : .white)
                     }
                 }
                 
@@ -720,7 +720,7 @@ struct NotchView: View {
     
     // MARK: - Color & Text Helpers
     private var statusColor: Color {
-        if manager.isCompleted {
+        if manager.isPunchedOut || manager.isCompleted {
             return .green
         } else if manager.data.first_in != nil {
             return .cyan
@@ -730,7 +730,9 @@ struct NotchView: View {
     }
     
     private var statusBadgeText: String {
-        if manager.isCompleted {
+        if manager.isPunchedOut {
+            return "OUT"
+        } else if manager.isCompleted {
             return "DONE 8H"
         } else if manager.data.first_in != nil {
             return "ACTIVE"
