@@ -15,6 +15,8 @@ echo "[*] Compiling GreytNotch native macOS app..."
 mkdir -p GreytNotch.app/Contents/MacOS
 mkdir -p GreytNotch.app/Contents/Resources
 cp src/Info.plist GreytNotch.app/Contents/Info.plist
+cp greyt_sync.py GreytNotch.app/Contents/Resources/greyt_sync.py
+chmod +x GreytNotch.app/Contents/Resources/greyt_sync.py
 
 swiftc -O -framework SwiftUI -framework AppKit -framework UserNotifications \
     src/AttendanceManager.swift \

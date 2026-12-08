@@ -5,9 +5,24 @@ echo "=================================================="
 echo "          greytHR Dynamic Island Tracker          "
 echo "=================================================="
 
-# Ensure app is built
-if [ ! -d "$DIR/GreytNotch.app" ] || [ ! -f "$DIR/GreytNotch.app/Contents/MacOS/GreytNotch" ]; then
-    echo "[*] App binary not found. Building GreytNotch..."
+# Ensure app is built and up to date
+APP_BIN="$DIR/GreytNotch.app/Contents/MacOS/GreytNotch"
+APP_SCRIPT="$DIR/GreytNotch.app/Contents/Resources/greyt_sync.py"
+NEEDS_BUILD=0
+
+if [ ! -f "$APP_BIN" ] || [ ! -f "$APP_SCRIPT" ] || [ "$DIR/greyt_sync.py" -nt "$APP_SCRIPT" ]; then
+    NEEDS_BUILD=1
+else
+    for src_file in "$DIR"/src/*; do
+        if [ "$src_file" -nt "$APP_BIN" ]; then
+            NEEDS_BUILD=1
+            break
+        fi
+    done
+fi
+
+if [ "$NEEDS_BUILD" -eq 1 ]; then
+    echo "[*] Building/updating GreytNotch..."
     "$DIR/build.sh"
 fi
 

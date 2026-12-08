@@ -88,12 +88,30 @@ class AttendanceManager: ObservableObject {
         return ("~/.greythr_status.json" as NSString).expandingTildeInPath
     }
     
-    var syncScriptPath: String {
-        let downloadsPath = ("~/Downloads/projects/greythr-notch/greyt_sync.py" as NSString).expandingTildeInPath
-        if FileManager.default.fileExists(atPath: downloadsPath) {
-            return downloadsPath
+    var syncScriptPath: String? {
+        // 1. Check sibling greyt_sync.py next to GreytNotch.app (any clone/unzip directory)
+        let siblingPath = Bundle.main.bundleURL
+            .deletingLastPathComponent()
+            .appendingPathComponent("greyt_sync.py")
+            .path
+        if FileManager.default.fileExists(atPath: siblingPath) {
+            return siblingPath
         }
-        return "greyt_sync.py"
+
+        // 2. Check bundled copy inside GreytNotch.app/Contents/Resources (e.g. if moved to /Applications)
+        if let bundledPath = Bundle.main.path(forResource: "greyt_sync", ofType: "py") {
+            return bundledPath
+        }
+
+        // 3. Fallback to current working directory
+        let cwdPath = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("greyt_sync.py")
+            .path
+        if FileManager.default.fileExists(atPath: cwdPath) {
+            return cwdPath
+        }
+
+        return nil
     }
 
     init() {
@@ -379,29 +397,48 @@ class AttendanceManager: ObservableObject {
     func triggerSync() {
         guard !isSyncing else { return }
         isSyncing = true
-        DispatchQueue.global(qos: .userInitiated).async {
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-            proc.arguments = [self.syncScriptPath]
-            try? proc.run()
-            proc.waitUntilExit()
-            
-            DispatchQueue.main.async {
-                self.isSyncing = false
-                self.loadStatusFile()
-            }
+        runSyncScript(arguments: []) {
+            self.isSyncing = false
         }
     }
 
     func setManualTime(_ timeString: String) {
+        runSyncScript(arguments: ["--manual-in", timeString])
+    }
+
+    /// Runs greyt_sync.py using a dynamically resolved script and python3 path.
+    private func runSyncScript(arguments: [String], onComplete: (() -> Void)? = nil) {
+        guard let scriptPath = syncScriptPath else {
+            DispatchQueue.main.async {
+                onComplete?()
+            }
+            return
+        }
+
         DispatchQueue.global(qos: .userInitiated).async {
             let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-            proc.arguments = [self.syncScriptPath, "--manual-in", timeString]
-            try? proc.run()
-            proc.waitUntilExit()
-            
+            let pythonCandidates = [
+                "/opt/homebrew/bin/python3",
+                "/usr/local/bin/python3",
+                "/usr/bin/python3"
+            ]
+            if let pythonPath = pythonCandidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
+                proc.executableURL = URL(fileURLWithPath: pythonPath)
+                proc.arguments = [scriptPath] + arguments
+            } else {
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+                proc.arguments = ["python3", scriptPath] + arguments
+            }
+
+            do {
+                try proc.run()
+                proc.waitUntilExit()
+            } catch {
+                // Keep UI responsive even if launching python3 fails
+            }
+
             DispatchQueue.main.async {
+                onComplete?()
                 self.loadStatusFile()
             }
         }
